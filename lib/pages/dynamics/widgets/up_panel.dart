@@ -5,10 +5,12 @@ import 'package:PiliPlus/models/dynamics/up.dart';
 import 'package:PiliPlus/pages/dynamics/controller.dart';
 import 'package:PiliPlus/pages/live_follow/view.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/dyn_up_rank.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -134,12 +136,77 @@ class _UpPanelState extends State<UpPanel> {
     setState(() {});
   }
 
+  void _showUpMenu(BuildContext context, UpItem item, Offset offset) {
+    final isPinned = DynUpRank.instance.isPinned(item.mid);
+    final isMuted = DynUpRank.instance.isMuted(item.mid);
+    showMenu(
+      context: context,
+      position: PageUtils.menuPosition(offset),
+      items: <PopupMenuEntry<Never>>[
+        PopupMenuItem(
+          height: 42,
+          onTap: () => Get.toNamed('/member?mid=${item.mid}'),
+          child: const Row(
+            spacing: 8,
+            children: [
+              Icon(Icons.person_outline, size: 18),
+              Text('进入空间', style: TextStyle(fontSize: 14)),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          height: 42,
+          onTap: () {
+            final pinned = DynUpRank.instance.togglePinned(item.mid);
+            controller.resortUpList();
+            SmartDialog.showToast(pinned ? '已设为常看 UP' : '已取消常看');
+          },
+          child: Row(
+            spacing: 8,
+            children: [
+              Icon(isPinned ? Icons.star : Icons.star_outline, size: 18),
+              Text(
+                isPinned ? '取消常看' : '设为常看',
+                style: const TextStyle(fontSize: 14),
+              ),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          height: 42,
+          onTap: () {
+            final muted = DynUpRank.instance.toggleMuted(item.mid);
+            controller.resortUpList();
+            SmartDialog.showToast(muted ? '以后不再将该 UP 推上来' : '已恢复推荐该 UP');
+          },
+          child: Row(
+            spacing: 8,
+            children: [
+              Icon(
+                isMuted ? Icons.restore : Icons.vertical_align_bottom,
+                size: 18,
+              ),
+              Text(
+                isMuted ? '恢复推荐' : '不再推上来',
+                style: const TextStyle(fontSize: 14),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget upItemBuild(ThemeData theme, UpItem item) {
     final currentMid = controller.currentMid;
     final isLive = item is LiveUserItem;
     final isCurrent = isLive || currentMid == item.mid || currentMid == -1;
 
     final isAll = item.mid == -1;
+    final isSelf = !isAll && !isLive && item.mid == Accounts.main.mid;
+    final canManage = !isAll && !isSelf && !isLive;
+    final isPinned = canManage && DynUpRank.instance.isPinned(item.mid);
+    final isMuted = canManage && DynUpRank.instance.isMuted(item.mid);
     void toMemberPage() => Get.toNamed('/member?mid=${item.mid}');
 
     Widget avatar;
@@ -184,19 +251,36 @@ class _UpPanelState extends State<UpPanel> {
             ),
           ],
         );
-      } else if (item.hasUpdate ?? false) {
+      } else if ((!isMuted && (item.hasUpdate ?? false)) || isPinned) {
         avatar = Stack(
           clipBehavior: .none,
           children: [
             avatar,
-            Positioned(
-              top: 0,
-              right: 4,
-              child: Badge(
-                smallSize: 8,
-                backgroundColor: theme.colorScheme.primary,
+            if (!isMuted && (item.hasUpdate ?? false))
+              Positioned(
+                top: 0,
+                right: 4,
+                child: Badge(
+                  smallSize: 8,
+                  backgroundColor: theme.colorScheme.primary,
+                ),
               ),
-            ),
+            if (isPinned)
+              Positioned(
+                bottom: -2,
+                right: 2,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: .circle,
+                    color: theme.colorScheme.surface,
+                  ),
+                  child: Icon(
+                    Icons.star_rounded,
+                    size: 13,
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+              ),
           ],
         );
       }
@@ -205,43 +289,65 @@ class _UpPanelState extends State<UpPanel> {
     return SizedBox(
       height: 76,
       width: isTop ? 70 : null,
-      child: InkWell(
-        onTap: () {
-          feedBack();
-          if (isLive) {
-            PageUtils.toLiveRoom(item.roomId);
-          } else {
-            _onSelect(item);
-          }
-        },
-        // onDoubleTap: isLive ? () => _onSelect(data) : null,
-        onLongPress: !isAll ? toMemberPage : null,
-        onSecondaryTap: !isAll && !PlatformUtils.isMobile ? toMemberPage : null,
-        child: Opacity(
-          opacity: isCurrent ? 1 : 0.6,
-          child: Column(
-            spacing: 4,
-            mainAxisSize: .min,
-            mainAxisAlignment: .center,
-            children: [
-              avatar,
-              Padding(
-                padding: const .symmetric(horizontal: 4),
-                child: Text(
-                  isTop ? '${item.uname}\n' : item.uname!,
-                  maxLines: 2,
-                  textAlign: .center,
-                  overflow: .ellipsis,
-                  style: TextStyle(
-                    color: currentMid == item.mid
-                        ? theme.colorScheme.primary
-                        : theme.colorScheme.outline,
-                    height: 1.1,
-                    fontSize: 12.5,
+      child: Builder(
+        builder: (itemContext) => InkWell(
+          onTap: () {
+            feedBack();
+            if (isLive) {
+              PageUtils.toLiveRoom(item.roomId);
+            } else {
+              _onSelect(item);
+            }
+          },
+          // onDoubleTap: isLive ? () => _onSelect(data) : null,
+          onLongPress: canManage
+              ? (PlatformUtils.isMobile
+                    ? () {
+                        final box =
+                            itemContext.findRenderObject() as RenderBox?;
+                        if (box != null) {
+                          _showUpMenu(
+                            itemContext,
+                            item,
+                            box.localToGlobal(box.size.center(Offset.zero)),
+                          );
+                        }
+                      }
+                    : null)
+              : (!isAll ? toMemberPage : null),
+          onSecondaryTap: !canManage && !isAll && !PlatformUtils.isMobile
+              ? toMemberPage
+              : null,
+          onSecondaryTapUp: canManage && !PlatformUtils.isMobile
+              ? (details) =>
+                    _showUpMenu(itemContext, item, details.globalPosition)
+              : null,
+          child: Opacity(
+            opacity: isMuted ? 0.45 : (isCurrent ? 1 : 0.6),
+            child: Column(
+              spacing: 4,
+              mainAxisSize: .min,
+              mainAxisAlignment: .center,
+              children: [
+                avatar,
+                Padding(
+                  padding: const .symmetric(horizontal: 4),
+                  child: Text(
+                    isTop ? '${item.uname}\n' : item.uname!,
+                    maxLines: 2,
+                    textAlign: .center,
+                    overflow: .ellipsis,
+                    style: TextStyle(
+                      color: currentMid == item.mid
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.outline,
+                      height: 1.1,
+                      fontSize: 12.5,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

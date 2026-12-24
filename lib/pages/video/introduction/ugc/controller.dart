@@ -31,6 +31,7 @@ import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
+import 'package:PiliPlus/utils/dyn_up_rank.dart';
 import 'package:PiliPlus/utils/extension/size_ext.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
@@ -132,6 +133,10 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
           ..isPageReversed = currentDetail.isPageReversed;
       }
       videoDetail.value = response;
+      final ownerMid = response.owner?.mid;
+      if (ownerMid != null && ownerMid != Accounts.main.mid) {
+        DynUpRank.instance.recordVisit(ownerMid, weight: 1.0);
+      }
       updateIndex(data: response);
       try {
         if (videoDetailCtr.cover.value.isEmpty ||

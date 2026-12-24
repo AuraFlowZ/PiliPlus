@@ -8,6 +8,7 @@ import 'package:PiliPlus/pages/common/common_data_controller.dart';
 import 'package:PiliPlus/pages/dynamics_tab/controller.dart';
 import 'package:PiliPlus/services/account_service.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/dyn_up_rank.dart';
 import 'package:PiliPlus/utils/extension/scroll_controller_ext.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -26,6 +27,8 @@ class DynamicsController
   late int _page = 1;
   late bool _isEnd = false;
   Set<UpItem>? _cacheUpList;
+  final Map<int, int> _upOrigOrder = <int, int>{};
+  List<int>? _officialAttentionMids;
   late int hostMid = -1, currentMid = -1;
   late bool showLiveUp = Pref.expandDynLivePanel;
   late final _showAllUp = Pref.dynamicsShowAllFollowedUp;
@@ -72,6 +75,9 @@ class DynamicsController
 
     if (mid != -1) {
       hostMid = mid;
+      if (mid != Accounts.main.mid) {
+        DynUpRank.instance.recordVisit(mid, weight: 2.0);
+      }
       try {
         Get.find<DynamicsTabController>(
           tag: DynamicsTabType.up.name,
@@ -148,12 +154,61 @@ class DynamicsController
   }
 
   @override
-  void onChangeAccount(bool isLogin) => onReload();
+  void onChangeAccount(bool isLogin) {
+    _officialAttentionMids = null;
+    _upOrigOrder.clear();
+    onReload();
+  }
+
+  void _sortUpList(List<UpItem>? upList) {
+    if (upList == null || upList.length <= 1) return;
+    DynUpRank.instance.sortUpList(
+      upList,
+      origOrder: _upOrigOrder,
+      officialAttentionMids: _officialAttentionMids,
+    );
+  }
+
+  void resortUpList() {
+    if (loadingState.value case Success(:final response)) {
+      if (response.upList case final upList? when upList.isNotEmpty) {
+        _sortUpList(upList);
+        loadingState.refresh();
+      }
+    }
+  }
+
+  Future<void> _ensureOfficialAttentionFallback() async {
+    if (_officialAttentionMids != null ||
+        !Accounts.main.isLogin ||
+        !DynUpRank.instance.needsColdStartFallback()) {
+      return;
+    }
+    try {
+      final res = await DynamicsHttp.followings(
+        vmid: Accounts.main.mid,
+        pn: 1,
+        ps: 50,
+        orderType: 'attention',
+      );
+      if (res case Success(:final response)) {
+        _officialAttentionMids = response.upList
+            ?.map((e) => e.mid)
+            .where((mid) => mid > 0)
+            .toList(growable: false);
+      }
+    } catch (_) {}
+  }
 
   @override
-  Future<LoadingState<FollowUpModel>> customGetData() {
+  Future<LoadingState<FollowUpModel>> customGetData() async {
     if (_offset == null) {
-      return DynamicsHttp.followUp();
+      late final LoadingState<FollowUpModel> followUpRes;
+      await Future.wait([
+        DynamicsHttp.followUp().then((res) => followUpRes = res),
+        _ensureOfficialAttentionFallback(),
+      ]);
+      return followUpRes;
     }
     if (_showAllUp) {
       return DynamicsHttp.followings(
@@ -189,6 +244,13 @@ class DynamicsController
     }
 
     if (isRefresh) {
+      _upOrigOrder.clear();
+      if (res.upList case final upList?) {
+        for (final item in upList) {
+          _upOrigOrder.putIfAbsent(item.mid, () => _upOrigOrder.length);
+        }
+        _sortUpList(upList);
+      }
       if (_showAllUp) {
         _offset = '';
         _cacheUpList = res.upList?.toSet();
@@ -203,9 +265,12 @@ class DynamicsController
         if (_showAllUp && _cacheUpList != null) {
           upList.removeWhere(_cacheUpList!.contains);
         }
-        loadingState
-          ..value.data.addAllUpList(upList)
-          ..refresh();
+        for (final item in upList) {
+          _upOrigOrder.putIfAbsent(item.mid, () => _upOrigOrder.length);
+        }
+        loadingState.value.data.addAllUpList(upList);
+        _sortUpList(loadingState.value.data.upList);
+        loadingState.refresh();
       }
     }
 
