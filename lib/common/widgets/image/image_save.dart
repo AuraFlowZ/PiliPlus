@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:PiliPlus/common/style.dart';
@@ -93,6 +94,16 @@ void imageSaveDialog({
                         icon: const Icon(Icons.watch_later_outlined),
                       ),
                     if (cover != null && cover.isNotEmpty) ...[
+                      if (Platform.isWindows)
+                        iconButton(
+                          iconSize: _iconSize,
+                          tooltip: '复制图片',
+                          onPressed: () {
+                            Get.back();
+                            ImageUtils.copyImage(cover);
+                          },
+                          icon: const Icon(Icons.image_outlined),
+                        ),
                       if (PlatformUtils.isMobile)
                         iconButton(
                           iconSize: _iconSize,
