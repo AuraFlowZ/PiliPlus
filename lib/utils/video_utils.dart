@@ -42,8 +42,11 @@ abstract final class VideoUtils {
       return urls.first;
     }
 
-    if (defaultCDNService == CDNService.akamai &&
-        !(isAudio && disableAudioCDN)) {
+    if (isAudio && disableAudioCDN) {
+      defaultCDNService = CDNService.backupUrl;
+    }
+
+    if (defaultCDNService == CDNService.akamai) {
       // Akamai URLs have their own signature (e.g. hdnts). Replacing another
       // CDN's host preserves the wrong signature and results in HTTP 403.
       // Keep the API-provided URL intact, including its encoded query string.
@@ -65,12 +68,15 @@ abstract final class VideoUtils {
           // upos-sz-mirrorcoso1.bilivideo.com os=mcdn
           mcdnUpgcxcode = url;
         } else {
-          if (defaultCDNService == CDNService.backupUrl ||
-              (isAudio && disableAudioCDN)) {
+          if (defaultCDNService == CDNService.backupUrl) {
             return url;
           }
           return uri
-              .replace(host: defaultCDNService.host, port: 443)
+              .replace(
+                scheme: 'https',
+                host: defaultCDNService.host,
+                port: 443,
+              )
               .toString();
         }
       }
@@ -111,6 +117,7 @@ abstract final class VideoUtils {
                 ).toString()
         : Uri.parse(mcdnUpgcxcode)
               .replace(
+                scheme: 'https',
                 host: defaultCDNService.host ?? CDNService.ali.host,
                 port: 443,
               )
