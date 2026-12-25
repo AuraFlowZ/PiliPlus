@@ -119,4 +119,36 @@ void main() {
     expect(restored.isPinned(42), isFalse);
     expect(restored.effectiveScore(77, baseNow), closeTo(3.5, 1e-3));
   });
+
+  test('pinned metadata persists via JSON and syncs fresh items', () {
+    final rank = DynUpRank.inMemory(nowSec: () => baseNow);
+    rank.togglePinned(101, uname: 'Alice', face: 'https://img/a.jpg');
+    rank.togglePinned(102);
+    rank.syncPinnedMeta([
+      UpItem(mid: 102, uname: 'Bob', face: 'https://img/b.jpg'),
+    ]);
+
+    final restored = DynUpRank.inMemory(
+      nowSec: () => baseNow,
+      initialJson: rank.encodeJson(),
+    );
+    final cached = restored.cachedPinnedUpItems();
+    expect(cached.map((e) => e.mid).toList(), [101, 102]);
+    expect(cached.map((e) => e.uname).toList(), ['Alice', 'Bob']);
+  });
+
+  test('mergeUpLists deduplicates by mid and upgrades hasUpdate from later pages', () {
+    final merged = DynUpRank.mergeUpLists(
+      primary: [_up(1, hasUpdate: false), _up(2, hasUpdate: true)],
+      supplemental: [
+        _up(1, hasUpdate: true), // later uplist page reports unread update
+        _up(2, hasUpdate: false), // must not downgrade existing true
+        _up(3, hasUpdate: false),
+      ],
+    );
+    expect(merged.map((e) => e.mid).toList(), [1, 2, 3]);
+    expect(merged[0].hasUpdate, isTrue);
+    expect(merged[1].hasUpdate, isTrue);
+    expect(merged[2].hasUpdate, isFalse);
+  });
 }

@@ -157,7 +157,11 @@ class _UpPanelState extends State<UpPanel> {
         PopupMenuItem(
           height: 42,
           onTap: () {
-            final pinned = DynUpRank.instance.togglePinned(item.mid);
+            final pinned = DynUpRank.instance.togglePinned(
+              item.mid,
+              uname: item.uname,
+              face: item.face,
+            );
             controller.resortUpList();
             SmartDialog.showToast(pinned ? '已设为常看 UP' : '已取消常看');
           },
@@ -261,8 +265,8 @@ class _UpPanelState extends State<UpPanel> {
                 top: 0,
                 right: 4,
                 child: Badge(
-                  smallSize: 8,
-                  backgroundColor: theme.colorScheme.primary,
+                  smallSize: 8.5,
+                  backgroundColor: Colors.redAccent,
                 ),
               ),
             if (isPinned)

@@ -26,9 +26,8 @@ class DynamicsController
   String? _offset;
   late int _page = 1;
   late bool _isEnd = false;
-  Set<UpItem>? _cacheUpList;
   final Map<int, int> _upOrigOrder = <int, int>{};
-  List<int>? _officialAttentionMids;
+  List<UpItem>? _officialAttentionItems;
   late int hostMid = -1, currentMid = -1;
   late bool showLiveUp = Pref.expandDynLivePanel;
   late final _showAllUp = Pref.dynamicsShowAllFollowedUp;
@@ -92,7 +91,6 @@ class DynamicsController
   Future<void> singleRefresh() {
     if (_showAllUp) {
       _page = 1;
-      _cacheUpList = null;
     }
     _offset = null;
     _isEnd = false;
@@ -155,7 +153,7 @@ class DynamicsController
 
   @override
   void onChangeAccount(bool isLogin) {
-    _officialAttentionMids = null;
+    _officialAttentionItems = null;
     _upOrigOrder.clear();
     onReload();
   }
@@ -165,7 +163,9 @@ class DynamicsController
     DynUpRank.instance.sortUpList(
       upList,
       origOrder: _upOrigOrder,
-      officialAttentionMids: _officialAttentionMids,
+      officialAttentionMids: _officialAttentionItems
+          ?.map((e) => e.mid)
+          .toList(growable: false),
     );
   }
 
@@ -179,9 +179,7 @@ class DynamicsController
   }
 
   Future<void> _ensureOfficialAttentionFallback() async {
-    if (_officialAttentionMids != null ||
-        !Accounts.main.isLogin ||
-        !DynUpRank.instance.needsColdStartFallback()) {
+    if (_officialAttentionItems != null || !Accounts.main.isLogin) {
       return;
     }
     try {
@@ -192,9 +190,8 @@ class DynamicsController
         orderType: 'attention',
       );
       if (res case Success(:final response)) {
-        _officialAttentionMids = response.upList
-            ?.map((e) => e.mid)
-            .where((mid) => mid > 0)
+        _officialAttentionItems = response.upList
+            ?.where((e) => e.mid > 0)
             .toList(growable: false);
       }
     } catch (_) {}
@@ -245,15 +242,30 @@ class DynamicsController
 
     if (isRefresh) {
       _upOrigOrder.clear();
-      if (res.upList case final upList?) {
-        for (final item in upList) {
-          _upOrigOrder.putIfAbsent(item.mid, () => _upOrigOrder.length);
-        }
-        _sortUpList(upList);
+      final portalList = res.upList ?? <UpItem>[];
+      final supplemental = <UpItem>[
+        ...?_officialAttentionItems?.map(
+          (e) => UpItem(
+            mid: e.mid,
+            uname: e.uname,
+            face: e.face,
+            hasUpdate: false,
+          ),
+        ),
+        ...DynUpRank.instance.cachedPinnedUpItems(),
+      ];
+      final merged = DynUpRank.mergeUpLists(
+        primary: portalList,
+        supplemental: supplemental,
+      );
+      DynUpRank.instance.syncPinnedMeta(merged);
+      for (final item in merged) {
+        _upOrigOrder.putIfAbsent(item.mid, () => _upOrigOrder.length);
       }
+      _sortUpList(merged);
+      res.upList = merged;
       if (_showAllUp) {
         _offset = '';
-        _cacheUpList = res.upList?.toSet();
       }
       loadingState.value = response;
     } else {
@@ -262,14 +274,17 @@ class DynamicsController
       }
 
       if (res.upList case final upList? when upList.isNotEmpty) {
-        if (_showAllUp && _cacheUpList != null) {
-          upList.removeWhere(_cacheUpList!.contains);
-        }
-        for (final item in upList) {
+        final currentList = loadingState.value.data.upList ?? <UpItem>[];
+        final merged = DynUpRank.mergeUpLists(
+          primary: currentList,
+          supplemental: upList,
+        );
+        DynUpRank.instance.syncPinnedMeta(upList);
+        for (final item in merged) {
           _upOrigOrder.putIfAbsent(item.mid, () => _upOrigOrder.length);
         }
-        loadingState.value.data.addAllUpList(upList);
-        _sortUpList(loadingState.value.data.upList);
+        _sortUpList(merged);
+        loadingState.value.data.upList = merged;
         loadingState.refresh();
       }
     }

@@ -7,6 +7,7 @@ import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:flutter/foundation.dart' show kDebugMode, debugPrint;
 
 typedef _ScoreEntry = ({double score, int updatedAt});
+typedef _UpMeta = ({String uname, String face});
 
 /// Local-first ranking for the dynamics followed-UP sidebar:
 ///
@@ -35,6 +36,7 @@ class DynUpRank {
 
   final List<int> _pinned = <int>[];
   final Set<int> _pinnedSet = <int>{};
+  final Map<int, _UpMeta> _pinnedMeta = <int, _UpMeta>{};
   final Set<int> _muted = <int>{};
   final Map<int, _ScoreEntry> _scores = <int, _ScoreEntry>{};
 
@@ -111,6 +113,24 @@ class DynUpRank {
         }
       }
 
+      final pinnedMeta = decoded['pinnedMeta'];
+      if (pinnedMeta is Map) {
+        for (final entry in pinnedMeta.entries) {
+          final mid = int.tryParse(entry.key.toString());
+          final value = entry.value;
+          if (mid != null &&
+              _pinnedSet.contains(mid) &&
+              value is List &&
+              value.length >= 2) {
+            final uname = value[0]?.toString() ?? '';
+            final face = value[1]?.toString() ?? '';
+            if (uname.isNotEmpty) {
+              _pinnedMeta[mid] = (uname: uname, face: face);
+            }
+          }
+        }
+      }
+
       final scores = decoded['scores'];
       if (scores is Map) {
         for (final entry in scores.entries) {
@@ -139,6 +159,10 @@ class DynUpRank {
     _ensureLoaded();
     return jsonEncode({
       'pinned': _pinned,
+      'pinnedMeta': {
+        for (final e in _pinnedMeta.entries)
+          e.key.toString(): [e.value.uname, e.value.face],
+      },
       'muted': _muted.toList(growable: false),
       'scores': {
         for (final e in _scores.entries)
@@ -225,19 +249,108 @@ class DynUpRank {
   }
 
   /// Toggle manual "设为常看". Pinning automatically clears muted state.
-  bool togglePinned(int mid) {
+  bool togglePinned(int mid, {String? uname, String? face}) {
     if (mid <= 0) return false;
     _ensureLoaded();
     if (_pinnedSet.remove(mid)) {
       _pinned.remove(mid);
+      _pinnedMeta.remove(mid);
       _save();
       return false;
     }
     _pinnedSet.add(mid);
     _pinned.add(mid);
+    if (uname != null && uname.isNotEmpty) {
+      _pinnedMeta[mid] = (uname: uname, face: face ?? '');
+    }
     _muted.remove(mid);
     _save();
     return true;
+  }
+
+  /// Refresh cached avatar/name for already-pinned UPs when fresh items arrive.
+  void syncPinnedMeta(Iterable<UpItem> items) {
+    _ensureLoaded();
+    if (_pinnedSet.isEmpty) return;
+    bool changed = false;
+    for (final item in items) {
+      final mid = item.mid;
+      if (!_pinnedSet.contains(mid)) continue;
+      final uname = item.uname ?? '';
+      if (uname.isEmpty) continue;
+      final face = item.face ?? '';
+      final prev = _pinnedMeta[mid];
+      if (prev == null || prev.uname != uname || prev.face != face) {
+        _pinnedMeta[mid] = (uname: uname, face: face);
+        changed = true;
+      }
+    }
+    if (changed) _save();
+  }
+
+  /// Return cached UpItem placeholders for pinned UPs so they remain visible
+  /// even when omitted from the first portal page.
+  List<UpItem> cachedPinnedUpItems() {
+    _ensureLoaded();
+    final items = <UpItem>[];
+    for (final mid in _pinned) {
+      final meta = _pinnedMeta[mid];
+      if (meta != null) {
+        items.add(
+          UpItem(
+            mid: mid,
+            uname: meta.uname,
+            face: meta.face,
+            hasUpdate: false,
+          ),
+        );
+      }
+    }
+    return items;
+  }
+
+  /// Merge supplemental UP lists into [primary] by mid without duplicates.
+  /// If a supplemental entry carries `hasUpdate == true`, upgrade the existing
+  /// entry's `hasUpdate` flag so unread indicators are never lost on pagination.
+  static List<UpItem> mergeUpLists({
+    required List<UpItem> primary,
+    required Iterable<UpItem> supplemental,
+  }) {
+    final result = <UpItem>[];
+    final byMid = <int, UpItem>{};
+    for (final item in primary) {
+      if (item.mid <= 0) continue;
+      final existing = byMid[item.mid];
+      if (existing == null) {
+        byMid[item.mid] = item;
+        result.add(item);
+      } else if (item.hasUpdate == true) {
+        existing.hasUpdate = true;
+      }
+    }
+    for (final item in supplemental) {
+      if (item.mid <= 0) continue;
+      final existing = byMid[item.mid];
+      if (existing == null) {
+        byMid[item.mid] = item;
+        result.add(item);
+      } else {
+        if (item.hasUpdate == true) {
+          existing.hasUpdate = true;
+        }
+        if ((existing.uname == null || existing.uname!.isEmpty) &&
+            item.uname != null &&
+            item.uname!.isNotEmpty) {
+          existing.uname = item.uname;
+        }
+        if ((existing.face == null || existing.face!.isEmpty) &&
+            item.face != null &&
+            item.face!.isNotEmpty) {
+          existing.face = item.face;
+        }
+      }
+    }
+    return result;
   }
 
   /// Toggle "不再推上来". Muting automatically clears pinned state.
@@ -251,6 +364,7 @@ class DynUpRank {
     _muted.add(mid);
     if (_pinnedSet.remove(mid)) {
       _pinned.remove(mid);
+      _pinnedMeta.remove(mid);
     }
     _save();
     return true;
